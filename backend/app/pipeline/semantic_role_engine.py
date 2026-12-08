@@ -7,103 +7,64 @@ class SemanticRoleError(Exception):
     pass
 
 
-ACTION_VERBS_BLACKLIST = {
-    "have", "know", "familiar", "experience"
-}
+ACTION_VERBS_BLACKLIST = {"have", "know", "familiar", "experience"}
 
 
 def analyze_semantic_roles(span) -> dict:
-    """
-    Extract semantic roles from a parsed spaCy sentence (Span)
-    Resume-aware: allows bullet-style action phrases.
-    """
-
-    actor = False
-    action = False
-    obj = False
-    context = False
-
+    actor = action = obj = context = False
     for token in span:
-        # Actor (explicit subject)
-        if token.dep_ in ("nsubj", "nsubjpass"):
+        dep = token.dep_
+        if dep in ("nsubj", "nsubjpass"):
             actor = True
-
-        # Action (main meaningful verb)
-        if (
-            token.pos_ == "VERB"
-            and token.lemma_.lower() not in ACTION_VERBS_BLACKLIST
-        ):
+        if token.pos_ == "VERB" and token.lemma_.lower() not in ACTION_VERBS_BLACKLIST:
             action = True
-
-        # Object detection (direct or indirect)
-        if token.dep_ in ("dobj", "pobj", "attr", "obj"):
+        if dep in ("dobj", "pobj", "attr", "obj"):
             obj = True
-
-        # Context/result indicators
-        if token.dep_ in ("prep", "advcl", "xcomp", "acl"):
+        if dep in ("prep", "advcl", "xcomp", "acl"):
             context = True
-
-    return {
-        "has_actor": actor,
-        "has_action": action,
-        "has_object": obj,
-        "has_context": context
-    }
+    return {"has_actor": actor, "has_action": action, "has_object": obj, "has_context": context}
 
 
 def semantic_role_stage(data: dict) -> dict:
-    full_doc = data.get("doc")
+    # Re-use pre-computed sentence analysis if available (from merged pass)
+    if "sent_analysis" in data:
+        analysis = data["sent_analysis"]
+        total    = len(analysis)
+        valid    = sum(1 for a in analysis if a["sem_valid"])
+        if total == 0:
+            raise SemanticRoleError("No valid sentences available")
+        score = round(valid / total, 2)
+        data["semantic_role_score"]   = score
+        data["semantic_role_results"] = [
+            {"text": a["text"], "semantic_roles": a["roles"], "is_semantically_valid": a["sem_valid"]}
+            for a in analysis
+        ]
+        print("Semantic role score:", score)
+        return data
 
+    # Fallback: original single-pass logic
+    full_doc = data.get("doc")
     if not full_doc:
         raise SemanticRoleError("No parsed document available")
 
-    valid_count = 0
-    total_sentences = 0
-    role_results = []
-
+    valid_count = total = 0
+    results = []
     for sent in full_doc.sents:
-        sentence_text = sent.text.strip()
-
-        # Ignore very short fragments
-        if len(sentence_text.split()) < 3:
+        text = sent.text.strip()
+        if len(text.split()) < 3:
             continue
-
-        total_sentences += 1
-
+        total += 1
         roles = analyze_semantic_roles(sent)
-
-        # 🔥 Resume-aware validation logic
-        # Accept:
-        # 1. Verb + Object
-        # 2. Verb + Context
-        # 3. Actor + Verb
-        is_semantically_valid = (
-            roles["has_action"] and (
-                roles["has_object"] or
-                roles["has_context"] or
-                roles["has_actor"]
-            )
-        )
-
-        if is_semantically_valid:
+        ok = roles["has_action"] and (roles["has_object"] or roles["has_context"] or roles["has_actor"])
+        if ok:
             valid_count += 1
+        results.append({"text": text, "semantic_roles": roles, "is_semantically_valid": ok})
 
-        role_results.append({
-            "text": sentence_text,
-            "semantic_roles": roles,
-            "is_semantically_valid": is_semantically_valid
-        })
-
-    if total_sentences == 0:
+    if total == 0:
         raise SemanticRoleError("No valid sentences available")
 
-    semantic_role_score = round(valid_count / total_sentences, 2)
-
-    data.update({
-        "semantic_role_score": semantic_role_score,
-        "semantic_role_results": role_results
-    })
-
-    print("Semantic role score:", semantic_role_score)
-
+    score = round(valid_count / total, 2)
+    data["semantic_role_score"]   = score
+    data["semantic_role_results"] = results
+    print("Semantic role score:", score)
     return data

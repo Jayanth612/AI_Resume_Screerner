@@ -792,6 +792,7 @@ function DetailPanel({
   resumeId,
   resumes,
   COLORS,
+  downloadPDF,
 }) {
   const [scores, setScores] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -2624,7 +2625,7 @@ export default function App() {
               Select 2-3 resumes to compare
             </div>
           ) : (
-            <DetailPanel resumeId={selected} resumes={resumes} COLORS={COLORS} />
+            <DetailPanel resumeId={selected} resumes={resumes} COLORS={COLORS} downloadPDF={downloadPDF} />
           )}
         </div>
       </div>

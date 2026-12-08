@@ -4,6 +4,7 @@ sqlalchemy
 pymysql
 python-multipart
 pdfplumber
+pymupdf
 python-docx
 spacy
 sentence-transformers

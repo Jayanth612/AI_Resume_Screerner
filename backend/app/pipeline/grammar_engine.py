@@ -8,57 +8,56 @@ class GrammarValidationError(Exception):
 
 
 def is_valid_sentence(span) -> bool:
-    """
-    Checks grammatical validity using dependency parsing on a span.
-    """
     has_subject = False
-    has_verb = False
-    has_root = False
-
+    has_verb    = False
+    has_root    = False
     for token in span:
-        if token.dep_ in ("nsubj", "nsubjpass"):
+        dep = token.dep_
+        if dep in ("nsubj", "nsubjpass"):
             has_subject = True
         if token.pos_ == "VERB":
             has_verb = True
-        if token.dep_ == "ROOT":
+        if dep == "ROOT":
             has_root = True
-
     return has_subject and has_verb and has_root
 
 
 def grammar_stage(data: dict) -> dict:
+    # Re-use pre-computed sentence analysis if available (from merged pass)
+    if "sent_analysis" in data:
+        analysis    = data["sent_analysis"]
+        total       = len(analysis)
+        valid_count = sum(1 for a in analysis if a["grammar_valid"])
+        if total == 0:
+            raise GrammarValidationError("No sentences detected")
+        data["grammar_score"]   = round(valid_count / total, 2)
+        data["grammar_results"] = [
+            {"text": a["text"], "is_grammatically_valid": a["grammar_valid"]}
+            for a in analysis
+        ]
+        return data
+
+    # Fallback: original single-pass logic
     doc = data.get("doc")
     if not doc:
         raise GrammarValidationError("Parsed doc not available")
 
     valid_count = 0
-    total_sentences = 0
-    grammar_results = []
-
+    total       = 0
+    results     = []
     for sent in doc.sents:
-        sentence_text = sent.text.strip()
-        if not sentence_text:
+        text = sent.text.strip()
+        if not text:
             continue
-
-        total_sentences += 1
-
-        is_valid = is_valid_sentence(sent)
-        if is_valid:
+        total += 1
+        ok = is_valid_sentence(sent)
+        if ok:
             valid_count += 1
+        results.append({"text": text, "is_grammatically_valid": ok})
 
-        grammar_results.append({
-            "text": sentence_text,
-            "is_grammatically_valid": is_valid
-        })
-
-    if total_sentences == 0:
+    if total == 0:
         raise GrammarValidationError("No sentences detected")
 
-    grammar_score = round(valid_count / total_sentences, 2)
-
-    data.update({
-        "grammar_score": grammar_score,
-        "grammar_results": grammar_results
-    })
-
+    data["grammar_score"]   = round(valid_count / total, 2)
+    data["grammar_results"] = results
     return data

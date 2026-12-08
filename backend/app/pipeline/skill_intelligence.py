@@ -1,7 +1,5 @@
 from app.core.nlp_manager import NLPManager
 
-nlp = NLPManager.get_spacy()
-
 class SkillIntelligenceError(Exception):
     pass
 
@@ -16,6 +14,11 @@ def skill_intelligence_stage(data: dict) -> dict:
     if not units:
         raise SkillIntelligenceError("No units available for skill intelligence")
 
+    # Reuse the already-parsed doc from ingestion — no per-sentence re-parse
+    doc = data.get("doc")
+    if not doc:
+        raise SkillIntelligenceError("Parsed doc not available")
+
     # get skills from JD — dynamic now, no hardcoded list
     jd_data = data.get("jd_data", {})
     all_jd_skills = list(set(
@@ -23,15 +26,27 @@ def skill_intelligence_stage(data: dict) -> dict:
         jd_data.get("optional_skills", [])
     ))
 
+    if not all_jd_skills:
+        data.update({"skill_confidence": {}})
+        return data
+
+    # Build action-verb set from the full doc once
+    action_verb_lemmas_by_sent = {}
+    for sent in doc.sents:
+        sent_text = sent.text.strip()
+        action_verb_lemmas_by_sent[sent_text] = {
+            t.lemma_.lower() for t in sent if t.pos_ == "VERB"
+        }
+
     skill_stats = {}
 
     for unit in units:
-        text = unit["text"].lower()
-        doc = nlp(text)
-        verbs = {t.lemma_ for t in doc if t.pos_ == "VERB"}
+        text = unit["text"]
+        text_lower = text.lower()
+        verbs = action_verb_lemmas_by_sent.get(text, set())
 
         for skill in all_jd_skills:
-            if skill in text:
+            if skill in text_lower:
                 if skill not in skill_stats:
                     skill_stats[skill] = {
                         "frequency": 0,

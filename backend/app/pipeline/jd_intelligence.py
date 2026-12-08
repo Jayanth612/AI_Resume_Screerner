@@ -309,5 +309,6 @@ def jd_stage(jd_text: str = None) -> dict:
         "optional_skills": list(set(optional_skills)),
         "experience_range": exp_range,
         "education_required": education_required,
-        "jd_embedding": jd_embedding
+        "jd_embedding": jd_embedding,
+        "jd_text": jd_text,          # used by TF-IDF semantic scorer
     }
