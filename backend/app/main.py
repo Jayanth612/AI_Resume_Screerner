@@ -1,18 +1,28 @@
-from fastapi import FastAPI
-from app.database import engine, Base
+"""FastAPI application entry point (preserved framework and /api prefix)."""
 
-from app.routers.upload import router as upload_router
-from app.routers.status import router as status_router
-from app.routers.results import router as results_router
-from app.routers.jd import router as jd_router
-from fastapi.middleware.cors import CORSMiddleware
+from __future__ import annotations
+
 import threading
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-Base.metadata.create_all(bind=engine)
+from app.core.logging_config import configure_logging, get_logger
+from app.routers.jd import router as jd_router
+from app.routers.results import router as results_router
+from app.routers.status import router as status_router
+from app.routers.upload import router as upload_router
+from app.routers.workspace import router as workspace_router
+from app.storage.sqlite_store import get_store
+
+configure_logging()
+logger = get_logger(__name__)
+
+# Ensure SQLite WAL schema is initialized on startup
+get_store()
 
 app = FastAPI(
     title="AI Resume Screening System",
-    version="1.0"
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -27,22 +37,19 @@ app.include_router(upload_router, prefix="/api")
 app.include_router(status_router, prefix="/api")
 app.include_router(results_router, prefix="/api")
 app.include_router(jd_router, prefix="/api")
+app.include_router(workspace_router, prefix="/api")
 
 
 @app.on_event("startup")
 def prewarm_models():
-    """
-    Load spaCy and SentenceTransformer in a background thread at startup.
-    This means the first upload request is fast instead of waiting 60-90s
-    for models to load on demand.
-    """
+    """Pre-warm optional local NLP/embedding models in background without blocking startup."""
     def _load():
         try:
             from app.core.nlp_manager import NLPManager
-            print("[Startup] Pre-warming NLP models...")
+            logger.info("Pre-warming local NLP models in background...")
             NLPManager.prewarm()
-            print("[Startup] Models ready.")
-        except Exception as e:
-            print(f"[Startup] Model pre-warm failed: {e}")
+            logger.info("Local NLP model pre-warm finished.")
+        except Exception as exc:
+            logger.warning("Model pre-warm failed: %s", exc)
 
     threading.Thread(target=_load, daemon=True).start()
