@@ -30,6 +30,7 @@ from app.parsing.skill_taxonomy import find_skills_in_text
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 PHONE_RE = re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}")
 URL_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:linkedin\.com/in/[\w-]+|github\.com/[\w.-]+|[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:/[^\s,)]*)?)", re.IGNORECASE)
+EDU_FIELD_IN_RE = re.compile(r" in ", re.IGNORECASE)  # "degree in field" separator (any case)
 YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
 GPA_RE = re.compile(r"(?:GPA|CGPA|Grade)\s*[:\-]?\s*(\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)", re.IGNORECASE)
 
@@ -283,12 +284,16 @@ def _parse_education_entries(edu_text: str) -> Tuple[List[EducationEntry], str]:
             low = ln.lower()
             if any(k in low for k in ("university", "college", "institute", "school", "academy")):
                 inst = ln.strip()[:100]
-            if " in " in low and not field:
-                field = ln.split(" in ", 1)[1].split(",")[0].split("|")[0].strip()[:80]
+            # Case-insensitive split: OCR text often has "In"/"IN" (e.g. "Master's In Homeland Security").
+            # The old code checked the lowercased line but split the original on lowercase " in ",
+            # so split() returned a single part and [1] raised IndexError.
+            in_match = EDU_FIELD_IN_RE.search(ln)
+            if in_match and not field:
+                field = re.split(r"[,|]", ln[in_match.end():], maxsplit=1)[0].strip()[:80]
 
         entries.append(
             EducationEntry(
-                degree=degree_str or blk.splitlines()[0][:80],
+                degree=degree_str or next((x.strip()[:80] for x in blk.splitlines() if x.strip()), ""),
                 degree_level=level,  # type: ignore[arg-type]
                 field=field,
                 institution=inst,

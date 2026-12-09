@@ -1,7 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import client, { API_BASE_URL } from "../api/client";
 import CompareModal from "../components/CompareModal";
-import { DecisionBadge, ScoreBadge, ScoreLegend } from "../components/ScoreVisuals";
+import { DecisionBadge, ScoreBadge, ScoreLegend, ScoreRing } from "../components/ScoreVisuals";
+
+const PAGE_SIZE = 10;
+
+/** Page numbers with ellipses, e.g. 1 … 4 5 6 … 20 */
+function pageWindow(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const set = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((n) => set.add(n));
+  if (current >= total - 2) [total - 3, total - 2, total - 1].forEach((n) => set.add(n));
+  const nums = [...set].filter((n) => n >= 1 && n <= total).sort((a, b) => a - b);
+  const out = [];
+  nums.forEach((n, i) => {
+    if (i > 0 && n - nums[i - 1] > 1) out.push("…");
+    out.push(n);
+  });
+  return out;
+}
 
 export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandidate }) {
   const [data, setData] = useState({ resumes: [], total: 0, page: 1, total_pages: 1 });
@@ -14,13 +31,43 @@ export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandi
   const [topNResult, setTopNResult] = useState(null);
   const [compareIds, setCompareIds] = useState([]);
   const [showCompare, setShowCompare] = useState(false);
+  const [view, setView] = useState(() => localStorage.getItem("ranked_view") || "table");
+  const tableScrollRef = useRef(null);
+  const pagerRef = useRef(null);
+
+  // Keep the table (not the page) as the scroll area: size it to the space left below it in the viewport.
+  useEffect(() => {
+    const fit = () => {
+      const el = tableScrollRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      const pagerH = pagerRef.current ? pagerRef.current.getBoundingClientRect().height + 16 : 0;
+      const parent = el.closest(".page-container") || el.parentElement;
+      const bottomPad = parent ? parseFloat(getComputedStyle(parent).paddingBottom) || 0 : 0;
+      const avail = window.innerHeight - top - pagerH - bottomPad - 2;
+      el.style.maxHeight = `${Math.max(170, Math.floor(avail))}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => { window.removeEventListener("resize", fit); };
+  }, [view, loading, topNResult, data.total_pages]);
+
+  // New page / filter -> back to the top of the table
+  useEffect(() => {
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+  }, [page, decision, sortBy, activeJobId, view]);
+
+  const changeView = (v) => {
+    setView(v);
+    localStorage.setItem("ranked_view", v);
+  };
 
   const loadList = async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams({
         page: String(page),
-        page_size: "25",
+        page_size: String(PAGE_SIZE),
         sort_by: sortBy,
       });
       if (activeJobId) params.set("job_id", activeJobId);
@@ -104,6 +151,10 @@ export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandi
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <ScoreLegend compact />
+          <div className="view-toggle" role="group" aria-label="Result layout">
+            <button className={view === "table" ? "on" : ""} aria-pressed={view === "table"} onClick={() => changeView("table")}>Table</button>
+            <button className={view === "cards" ? "on" : ""} aria-pressed={view === "cards"} onClick={() => changeView("cards")}>Cards</button>
+          </div>
           {compareIds.length >= 2 && (
             <button className="btn btn-primary" onClick={() => setShowCompare(true)}>
               Compare ({compareIds.length})
@@ -201,7 +252,7 @@ export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandi
           <option value="error">Errors</option>
         </select>
 
-        <select className="select" style={{ width: 175 }} value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+        <select className="select" style={{ width: 175 }} value={sortBy} onChange={(e) => { setPage(1); setSortBy(e.target.value); }}>
           <option value="rank">Sort: Strict Rank</option>
           <option value="score_desc">Sort: Score High-Low</option>
           <option value="score_asc">Sort: Score Low-High</option>
@@ -225,13 +276,60 @@ export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandi
         </div>
       </div>
 
-      {/* Paginated Candidate Table */}
-      <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+      {/* Paginated Candidate Table (scrolls inside itself; sticky header) */}
+      <div className="card ranked-table-card" ref={tableScrollRef}>
         {loading ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-muted)" }}>Loading candidates...</div>
         ) : data.resumes.length === 0 ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-muted)" }}>
             No candidates match these filters.
+          </div>
+        ) : view === "cards" ? (
+          <div className="cand-grid" style={{ padding: 16 }}>
+            {data.resumes.map((r) => (
+              <div key={r.resume_id} className="card cand-card">
+                <div className="cand-top">
+                  <ScoreRing score={r.final_score ?? 0} size={72} label="Match" />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="cand-rank">{r.rank ? `RANK #${r.rank}` : "UNRANKED"}</div>
+                    <button className="cand-name" onClick={() => onOpenCandidate(r.resume_id)}>
+                      {r.candidate_name || "Unknown"}
+                    </button>
+                    <div className="mono" style={{ fontSize: 10, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {r.resume_id} {r.filename ? `• ${r.filename}` : ""}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <DecisionBadge decision={r.decision || r.status} />
+                  {r.tie_break?.near_tie && (
+                    <span className="pill" style={{ background: "rgba(245,158,11,0.16)", color: "#fbbf24" }}>Near Tie</span>
+                  )}
+                  <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                    {r.experience_years ? `${r.experience_years}y exp` : ""}
+                    {r.percentile !== null && r.percentile !== undefined ? ` • ${r.percentile.toFixed(1)}th pct` : ""}
+                  </span>
+                </div>
+                {r.knockout_reasons?.length > 0 && (
+                  <div style={{ fontSize: 11, color: "#fb7185" }}>{r.knockout_reasons[0]}</div>
+                )}
+                <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--text-muted)" }}>
+                    <input
+                      type="checkbox"
+                      checked={compareIds.includes(r.resume_id)}
+                      onChange={() => toggleCompare(r.resume_id)}
+                      disabled={!compareIds.includes(r.resume_id) && compareIds.length >= 3}
+                    />
+                    Compare
+                  </label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button className="btn" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onOpenCandidate(r.resume_id)}>Inspect</button>
+                    <button className="btn btn-danger" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => handleDelete(r.resume_id)}>Del</button>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         ) : (
           <table className="data-table">
@@ -322,18 +420,36 @@ export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandi
         )}
       </div>
 
-      {/* Pagination */}
-      {data.total_pages > 1 && (
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            Page {data.page} of {data.total_pages} ({data.total} total)
-          </span>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
-            <button className="btn" disabled={page >= data.total_pages} onClick={() => setPage((p) => p + 1)}>Next</button>
-          </div>
-        </div>
-      )}
+      {/* Pagination: always shown so "showing X-Y of N" is visible */}
+      <div className="ranked-pager" ref={pagerRef}>
+        <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+          {data.total > 0
+            ? `Showing ${(data.page - 1) * PAGE_SIZE + 1}–${Math.min(data.page * PAGE_SIZE, data.total)} of ${data.total}`
+            : "Showing 0 of 0"}
+          {compareIds.length > 0 && ` · ${compareIds.length} selected for compare`}
+        </span>
+        {data.total_pages > 1 && (
+          <nav className="pager-btns" aria-label="Pagination">
+            <button className="btn" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            {pageWindow(data.page, data.total_pages).map((n, i) =>
+              n === "…" ? (
+                <span key={`e${i}`} className="pager-ellipsis mono">…</span>
+              ) : (
+                <button
+                  key={n}
+                  className={`btn pager-num ${n === data.page ? "is-current" : ""}`}
+                  aria-current={n === data.page ? "page" : undefined}
+                  disabled={loading}
+                  onClick={() => setPage(n)}
+                >
+                  {n}
+                </button>
+              )
+            )}
+            <button className="btn" disabled={page >= data.total_pages || loading} onClick={() => setPage((p) => p + 1)}>Next</button>
+          </nav>
+        )}
+      </div>
 
       {showCompare && (
         <CompareModal compareIds={compareIds} onClose={() => setShowCompare(false)} />
@@ -341,3 +457,4 @@ export default function RankedPage({ activeJobId, jobs, onSelectJob, onOpenCandi
     </div>
   );
 }
+

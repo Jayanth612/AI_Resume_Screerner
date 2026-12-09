@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { jsPDF } from "jspdf";
 import client, { API_BASE_URL } from "../api/client";
 import PipelineTraceTimeline from "../components/PipelineTraceTimeline";
+import { ExplanationPanel, RequirementsMatch } from "../components/ExplanationPanel";
 import { DecisionBadge, ScoreBar, ScoreLegend, ScoreRing } from "../components/ScoreVisuals";
 
 export default function CandidateDetailPage({ resumeId, onBack }) {
@@ -9,6 +10,7 @@ export default function CandidateDetailPage({ resumeId, onBack }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [viewMode, setViewMode] = useState("parsed"); // parsed | raw
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!resumeId) {
@@ -16,7 +18,7 @@ export default function CandidateDetailPage({ resumeId, onBack }) {
       return;
     }
     let active = true;
-    setLoading(true);
+    if (reloadKey === 0) setLoading(true);
     setError("");
     client
       .get(`/resumes/results/${encodeURIComponent(resumeId)}`)
@@ -32,7 +34,7 @@ export default function CandidateDetailPage({ resumeId, onBack }) {
     return () => {
       active = false;
     };
-  }, [resumeId]);
+  }, [resumeId, reloadKey]);
 
   const downloadPdf = () => {
     if (!detail) return;
@@ -74,7 +76,6 @@ export default function CandidateDetailPage({ resumeId, onBack }) {
   }
 
   const parsed = detail.parsed_resume || {};
-  const expl = detail.explanation || {};
   const relations = detail.relations || {};
   const fileUrl = `${API_BASE_URL}/resumes/file/${encodeURIComponent(detail.resume_id)}`;
   const isImage = /\.(jpg|jpeg|png|webp|tiff?)$/i.test(detail.filename || "");
@@ -134,45 +135,10 @@ export default function CandidateDetailPage({ resumeId, onBack }) {
           )}
         </div>
 
-        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 style={{ fontSize: 16, fontWeight: 700 }}>Evidence-Grounded Reasoning</h2>
-            <span className="pill" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
-              {expl.source || "deterministic"}
-            </span>
-          </div>
-          <p style={{ fontSize: 13, lineHeight: 1.6 }}>{expl.summary}</p>
-          {expl.differentiating_note && (
-            <div style={{ fontSize: 12, color: "var(--accent)", background: "var(--accent-soft)", padding: 10, borderRadius: 8 }}>
-              <strong>Differentiator:</strong> {expl.differentiating_note}
-            </div>
-          )}
-
-          <div>
-            <div className="mono" style={{ fontSize: 11, color: "#22c55e", fontWeight: 700, marginBottom: 6 }}>
-              EVIDENCED STRENGTHS
-            </div>
-            {(expl.strengths || []).map((s, idx) => (
-              <div key={idx} style={{ fontSize: 12, marginBottom: 8, paddingLeft: 10, borderLeft: "2px solid #22c55e" }}>
-                <strong>{s.claim}</strong>
-                <div style={{ color: "var(--text-muted)", marginTop: 2 }}>{s.evidence}</div>
-              </div>
-            ))}
-          </div>
-
-          <div>
-            <div className="mono" style={{ fontSize: 11, color: "#ef4444", fontWeight: 700, marginBottom: 6 }}>
-              GAPS & RISKS
-            </div>
-            {(expl.gaps || []).map((g, idx) => (
-              <div key={idx} style={{ fontSize: 12, marginBottom: 8, paddingLeft: 10, borderLeft: "2px solid #ef4444" }}>
-                <strong>{g.gap}</strong>
-                <div style={{ color: "var(--text-muted)", marginTop: 2 }}>{g.impact}</div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ExplanationPanel detail={detail} onPolished={() => setReloadKey((k) => k + 1)} />
       </div>
+
+      <RequirementsMatch detail={detail} />
 
       {/* Stage-by-Stage Pipeline Trace Timeline */}
       <div className="card">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import client from "../api/client";
 import { DecisionBadge, ScoreBadge } from "./ScoreVisuals";
 import { getScoreColor } from "../utils/scoreColors";
@@ -28,19 +28,7 @@ export default function CompareModal({ compareIds, onClose }) {
   const metrics = items[0]?.breakdown?.map((b) => ({ key: b.feature, label: b.label })) || [];
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.7)",
-        zIndex: 60,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      }}
-    >
+    <div onClick={onClose} className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Candidate comparison">
       <div
         onClick={(e) => e.stopPropagation()}
         className="card"
@@ -123,3 +111,4 @@ export default function CompareModal({ compareIds, onClose }) {
     </div>
   );
 }
+

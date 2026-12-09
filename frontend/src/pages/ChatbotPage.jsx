@@ -1,6 +1,20 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import client from "../api/client";
 import { ScoreBadge } from "../components/ScoreVisuals";
+
+/**
+ * Resume text often contains bullets that were stored with the wrong encoding (e.g. "¢", "*®", "Â·", a lone "e").
+ * Show them as a proper bullet so citations read naturally.
+ */
+const MOJIBAKE_BULLET = /[¢®▪►◆■●○·•]|\*\s*®|Â[·•¢]|(?:(?<=\s)|^)e(?=\s+[A-Z])/g;
+function cleanChatText(text) {
+  if (!text) return text;
+  return String(text)
+    .replace(/\*\s*®/g, "•")
+    .replace(/Â[·•¢]/g, "•")
+    .replace(MOJIBAKE_BULLET, "•")
+    .replace(/(•\s*){2,}/g, "• ");
+}
 
 const STARTER_PROMPTS = [
   "Top 5 candidates for this job",
@@ -22,6 +36,13 @@ export default function ChatbotPage({ activeJobId, jobs, onSelectJob, onOpenCand
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [lastIntent, setLastIntent] = useState("");
+  const threadRef = useRef(null);
+
+  // Keep the newest message (and its citation chips) in view inside the thread's own scroll area.
+  useEffect(() => {
+    const el = threadRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, sending]);
 
   useEffect(() => {
     client
@@ -96,7 +117,7 @@ export default function ChatbotPage({ activeJobId, jobs, onSelectJob, onOpenCand
       </div>
 
       {/* Chat Thread */}
-      <div className="card" style={{ minHeight: 380, maxHeight: 520, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="card chat-thread" ref={threadRef}>
         {messages.length === 0 ? (
           <div style={{ color: "var(--text-muted)", textAlign: "center", marginTop: 100, fontSize: 13 }}>
             Ask about top candidates, skill/experience filters, candidate comparisons, rejection reasons, or project details.
@@ -108,8 +129,8 @@ export default function ChatbotPage({ activeJobId, jobs, onSelectJob, onOpenCand
               style={{
                 alignSelf: m.role === "user" ? "flex-end" : "flex-start",
                 maxWidth: "82%",
-                background: m.role === "user" ? "var(--accent)" : "var(--bg)",
-                color: m.role === "user" ? "#fff" : "var(--text)",
+                background: m.role === "user" ? "linear-gradient(135deg, var(--accent), var(--accent-2))" : "var(--bg)",
+                color: m.role === "user" ? "var(--on-accent)" : "var(--text)",
                 border: m.role === "user" ? "none" : "1px solid var(--border)",
                 borderRadius: 12,
                 padding: "12px 14px",
@@ -117,15 +138,15 @@ export default function ChatbotPage({ activeJobId, jobs, onSelectJob, onOpenCand
                 lineHeight: 1.55,
               }}
             >
-              <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+              <div className="chat-text">{cleanChatText(m.content)}</div>
               {m.citations?.length > 0 && (
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                <div className="chat-citations">
                   {m.citations.map((c) => (
                     <button
                       key={c.resume_id}
                       onClick={() => onOpenCandidate(c.resume_id)}
-                      className="btn"
-                      style={{ padding: "4px 8px", fontSize: 11 }}
+                      className="btn chat-citation"
+                      title={`Open ${c.candidate_name || c.resume_id}`}
                     >
                       <span>{c.candidate_name || c.resume_id}</span>
                       <span className="mono" style={{ color: "var(--text-muted)" }}>({c.resume_id})</span>
@@ -160,3 +181,4 @@ export default function ChatbotPage({ activeJobId, jobs, onSelectJob, onOpenCand
     </div>
   );
 }
+

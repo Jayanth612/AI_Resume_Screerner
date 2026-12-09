@@ -1,25 +1,13 @@
-import { clampPct, formatPct, getScoreBg, getScoreColor } from "../utils/scoreColors";
+﻿import { clampPct, formatPct, getScoreBg, getScoreColor } from "../utils/scoreColors";
 
 export function ScoreLegend({ compact = false }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        fontSize: 11,
-        color: "var(--text-muted)",
-      }}
-    >
+    <div className="score-legend">
       {!compact && <span className="mono">SCORE SCALE:</span>}
       <span className="mono">0%</span>
       <div
-        style={{
-          width: compact ? 90 : 140,
-          height: 8,
-          borderRadius: 999,
-          background: "linear-gradient(90deg, rgb(239,68,68) 0%, rgb(245,158,11) 50%, rgb(34,197,94) 100%)",
-        }}
+        className="score-legend-bar"
+        style={{ width: compact ? 90 : 140 }}
         title="0% (Red) -> 50% (Amber) -> 100% (Green)"
       />
       <span className="mono">100%</span>
@@ -40,6 +28,7 @@ export function ScoreBadge({ score }) {
         color,
         background: bg,
         border: `1px solid ${color}`,
+        boxShadow: `0 0 12px ${getScoreBg(score, 0.28)}`,
       }}
     >
       {formatPct(score)}
@@ -56,16 +45,13 @@ export function ScoreRing({ score, size = 104, label = "Score" }) {
   const dash = c - (pct / 100) * c;
 
   return (
-    <div style={{ position: "relative", width: size, height: size, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-      <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="var(--border)"
-          strokeWidth={stroke}
-        />
+    <div
+      role="img"
+      aria-label={`${label}: ${pct.toFixed(1)} percent`}
+      style={{ position: "relative", width: size, height: size, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+    >
+      <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }} aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--border)" strokeWidth={stroke} />
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -76,14 +62,14 @@ export function ScoreRing({ score, size = 104, label = "Score" }) {
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={dash}
-          style={{ transition: "stroke-dashoffset 0.5s ease" }}
+          style={{ transition: "stroke-dashoffset 0.8s cubic-bezier(.2,.8,.2,1)", filter: `drop-shadow(0 0 6px ${color})` }}
         />
       </svg>
       <div style={{ position: "absolute", textAlign: "center" }}>
         <div className="mono" style={{ fontSize: size * 0.19, fontWeight: 700, color }}>
           {pct.toFixed(1)}%
         </div>
-        <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase" }}>
+        <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: 1 }}>
           {label}
         </div>
       </div>
@@ -95,8 +81,8 @@ export function ScoreBar({ label, score, weight }) {
   const pct = clampPct(score);
   const color = getScoreColor(pct);
   return (
-    <div style={{ marginBottom: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4 }}>
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5 }}>
         <span style={{ color: "var(--text)" }}>
           {label}
           {weight !== undefined && (
@@ -109,14 +95,15 @@ export function ScoreBar({ label, score, weight }) {
           {pct.toFixed(1)}%
         </span>
       </div>
-      <div style={{ height: 8, background: "var(--border)", borderRadius: 999, overflow: "hidden" }}>
+      <div className="bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
         <div
           style={{
             width: `${pct}%`,
             height: "100%",
-            background: color,
+            background: `linear-gradient(90deg, ${getScoreBg(pct, 0.6)}, ${color})`, // getScoreColor() returns rgb(...), so a hex-alpha suffix ("${color}99") made the whole declaration invalid
+            boxShadow: `0 0 10px ${color}`,
             borderRadius: 999,
-            transition: "width 0.4s ease",
+            transition: "width 0.7s cubic-bezier(.2,.8,.2,1)",
           }}
         />
       </div>
@@ -126,12 +113,12 @@ export function ScoreBar({ label, score, weight }) {
 
 export function DecisionBadge({ decision }) {
   const map = {
-    SHORTLISTED: { color: "#22c55e", bg: "rgba(34,197,94,0.14)", label: "Shortlisted" },
-    REVIEW: { color: "#f59e0b", bg: "rgba(245,158,11,0.14)", label: "Review" },
-    REJECTED: { color: "#ef4444", bg: "rgba(239,68,68,0.14)", label: "Rejected" },
-    FILTERED_OUT: { color: "#f43f5e", bg: "rgba(244,63,94,0.16)", label: "Filtered Out" },
-    PROCESSING: { color: "#4f8ef7", bg: "rgba(79,142,247,0.14)", label: "Processing" },
-    ERROR: { color: "#ef4444", bg: "rgba(239,68,68,0.14)", label: "Error" },
+    SHORTLISTED: { color: "#34d399", bg: "rgba(52,211,153,0.14)", label: "Shortlisted" },
+    REVIEW: { color: "#fbbf24", bg: "rgba(251,191,36,0.14)", label: "Review" },
+    REJECTED: { color: "#f87171", bg: "rgba(248,113,113,0.14)", label: "Rejected" },
+    FILTERED_OUT: { color: "#fb7185", bg: "rgba(251,113,133,0.16)", label: "Filtered Out" },
+    PROCESSING: { color: "#22d3ee", bg: "rgba(34,211,238,0.14)", label: "Processing" },
+    ERROR: { color: "#f87171", bg: "rgba(248,113,113,0.14)", label: "Error" },
   };
   const cfg = map[decision || ""] || { color: "var(--text-muted)", bg: "var(--bg)", label: decision || "Pending" };
   return (
@@ -143,6 +130,7 @@ export function DecisionBadge({ decision }) {
         border: `1px solid ${cfg.color}`,
       }}
     >
+      <span className="pill-dot" style={{ background: cfg.color, boxShadow: `0 0 8px ${cfg.color}` }} />
       {cfg.label}
     </span>
   );

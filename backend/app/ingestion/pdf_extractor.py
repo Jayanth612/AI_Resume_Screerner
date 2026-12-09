@@ -224,19 +224,30 @@ def extract_pdf_pages(file_path: str) -> List[PageExtraction]:
         raise IngestionError("Unable to open PDF pages with PyMuPDF, pdfplumber, or pdftotext.")
 
     # Per-page OCR fallback for scanned/image-only pages
-    for p in pages:
-        if p.char_count < settings.ocr_min_chars_per_page:
-            logger.info("Page %d of %s has low text (%d chars); running OCR.", p.page_number, os.path.basename(file_path), p.char_count)
-            img = rasterize_pdf_page(file_path, p.page_number)
-            ocr_txt, conf, warns = ocr_image_with_confidence(img)
-            if len(ocr_txt) >= p.char_count:
-                p.method = "ocr"
-                p.text = ocr_txt
-                p.char_count = len(ocr_txt)
-                p.ocr_confidence = conf
-                p.extractor_used = "tesseract"
-                p.warnings.extend(warns)
-            else:
-                p.warnings.append("OCR yielded less text than digital layer.")
+    low_pages = [p for p in pages if p.char_count < settings.ocr_min_chars_per_page]
+
+    def _ocr_one(p):
+        logger.info("Page %d of %s has low text (%d chars); running OCR.", p.page_number, os.path.basename(file_path), p.char_count)
+        img = rasterize_pdf_page(file_path, p.page_number)
+        return ocr_image_with_confidence(img)
+
+    n_ocr = min(len(low_pages), max(1, settings.ocr_page_workers))
+    if n_ocr > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=n_ocr) as pool:
+            ocr_results = list(pool.map(_ocr_one, low_pages))  # preserves page order; raises first error in order
+    else:
+        ocr_results = [_ocr_one(p) for p in low_pages]
+
+    for p, (ocr_txt, conf, warns) in zip(low_pages, ocr_results):
+        if len(ocr_txt) >= p.char_count:
+            p.method = "ocr"
+            p.text = ocr_txt
+            p.char_count = len(ocr_txt)
+            p.ocr_confidence = conf
+            p.extractor_used = "tesseract"
+            p.warnings.extend(warns)
+        else:
+            p.warnings.append("OCR yielded less text than digital layer.")
 
     return pages

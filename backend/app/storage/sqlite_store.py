@@ -1120,6 +1120,99 @@ class SQLiteStore:
                 "finished_at": row["finished_at"],
             }
 
+    # ------------------------------------------------------------------
+    # Bulk helpers (bulk upload / dedupe / progress / explanation polish)
+    # ------------------------------------------------------------------
+
+    def find_existing_processed_many(
+        self,
+        job_id: str,
+        content_hashes: List[str],
+        config_version: str,
+    ) -> Dict[str, str]:
+        """content_hash -> existing processed resume_id, in one query per 500 hashes."""
+        hashes = list(dict.fromkeys(h for h in content_hashes if h))
+        out: Dict[str, str] = {}
+        if not hashes:
+            return out
+        with self.connect() as conn:
+            for i in range(0, len(hashes), 500):
+                part = hashes[i : i + 500]
+                qs = ",".join("?" * len(part))
+                rows = conn.execute(
+                    f"""
+                    SELECT c.content_hash, c.resume_id
+                    FROM candidates c
+                    JOIN scores s ON s.resume_id = c.resume_id AND s.job_id = c.job_id
+                    WHERE c.job_id = ? AND c.status = 'PROCESSED' AND s.config_version = ?
+                      AND c.content_hash IN ({qs})
+                    """,
+                    (job_id, config_version, *part),
+                ).fetchall()
+                for r in rows:
+                    out.setdefault(r["content_hash"], r["resume_id"])
+        return out
+
+    def save_candidates_processing_many(self, rows: List[Tuple[str, str, str, str, str]]) -> None:
+        """Bulk version of save_candidate_processing: rows of (resume_id, job_id, content_hash, filename, file_path)."""
+        if not rows:
+            return
+        now = _utc_now()
+        with self._write_lock, self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO candidates (
+                    resume_id, job_id, content_hash, candidate_name, filename, file_path,
+                    status, error_message, extraction_method, page_count, mean_ocr_confidence,
+                    warnings_json, created_at, updated_at
+                ) VALUES (?, ?, ?, NULL, ?, ?, 'PROCESSING', NULL, NULL, 1, NULL, '[]', ?, ?)
+                """,
+                [(rid, jid, h, fn, fp, now, now) for rid, jid, h, fn, fp in rows],
+            )
+            conn.commit()
+
+    def list_batches_for_job(self, job_id: str) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT batch_id FROM batch_runs WHERE job_id = ? ORDER BY started_at ASC", (job_id,)
+            ).fetchall()
+        return [b for b in (self.get_batch_status(r["batch_id"]) for r in rows) if b]
+
+    def get_top_ranked_resume_ids(self, job_id: str, n: int) -> List[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT resume_id FROM tiebreaks WHERE job_id = ? ORDER BY rank_pos ASC LIMIT ?",
+                (job_id, int(n)),
+            ).fetchall()
+        return [r["resume_id"] for r in rows]
+
+    def get_explanation_rows(self, job_id: str, resume_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        if not resume_ids:
+            return out
+        with self.connect() as conn:
+            for i in range(0, len(resume_ids), 500):
+                part = resume_ids[i : i + 500]
+                qs = ",".join("?" * len(part))
+                for r in conn.execute(
+                    f"SELECT resume_id, final_score, decision, explanation_json FROM scores WHERE job_id = ? AND resume_id IN ({qs})",
+                    (job_id, *part),
+                ).fetchall():
+                    out[r["resume_id"]] = {
+                        "final_score": r["final_score"],
+                        "decision": r["decision"],
+                        "explanation": json.loads(r["explanation_json"]) if r["explanation_json"] else {},
+                    }
+        return out
+
+    def update_explanation(self, resume_id: str, job_id: str, explanation: Dict[str, Any]) -> None:
+        with self._write_lock, self.connect() as conn:
+            conn.execute(
+                "UPDATE scores SET explanation_json = ? WHERE resume_id = ? AND job_id = ?",
+                (json.dumps(explanation), resume_id, job_id),
+            )
+            conn.commit()
+
     def delete_resume(self, resume_id: str) -> bool:
         with self._write_lock, self.connect() as conn:
             conn.execute("DELETE FROM resume_chunks_fts WHERE resume_id = ?", (resume_id,))

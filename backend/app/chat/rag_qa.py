@@ -173,34 +173,28 @@ def answer_semantic_rag(
         recent_turns = history[-4:]
         history_text = "\n".join(f"{t['role'].upper()}: {t['content']}" for t in recent_turns)
 
-    prompt = (
+    system_prompt = (
         "You are an evidence-grounded recruiting assistant. Answer the user's question using ONLY "
-        "the RETRIEVED CANDIDATE ROWS below. Always cite candidate names, resume IDs (RES_...), and "
+        "the RETRIEVED CANDIDATE ROWS. Always cite candidate names, resume IDs (RES_...), and "
         "scores/numbers from the rows. If the retrieved rows do not contain the answer, explicitly say so. "
-        "Never invent facts.\n\n"
-        + (f"RECENT CONVERSATION:\n{history_text}\n\n" if history_text else "")
+        "Never invent facts. Be concise (under 150 words), no preamble."
+    )
+    user_prompt = (
+        (f"RECENT CONVERSATION:\n{history_text}\n\n" if history_text else "")
         + "RETRIEVED CANDIDATE ROWS:\n"
         + "\n---\n".join(context_blocks)
         + f"\n\nQUESTION: {question}\nANSWER:"
     )
 
     try:
-        with httpx.Client(timeout=settings.ollama_timeout_seconds) as client:
-            resp = client.post(
-                f"{settings.ollama_base_url.rstrip('/')}/api/generate",
-                json={
-                    "model": settings.ollama_model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "options": {"temperature": settings.ollama_temperature},
-                },
-            )
-            resp.raise_for_status()
-            ans = resp.json().get("response", "").strip()
+        from app.reasoning.llm_provider import generate_text, is_llm_available
+
+        if is_llm_available():
+            ans = generate_text(system_prompt, user_prompt, temperature=settings.ollama_temperature).strip()
             if ans:
                 return ans, citations
     except Exception as exc:
-        logger.debug("Ollama chat synthesis unavailable (%s); returning deterministic citation summary.", exc)
+        logger.debug("LLM chat synthesis unavailable (%s); returning deterministic citation summary.", exc)
 
     # Deterministic grounded fallback
     lines = ["Based on the retrieved resume records in SQLite:"]

@@ -1,0 +1,31 @@
+# Personal MySQL for the Resume Screener - fully separate from any shared/teammate DB.
+# Unique project name, container name, volume and host port (default 3317).
+# Credentials come from backend/.env (MYDB_*).
+#   Start :  docker compose -f docker-compose.mydb.yml up -d
+#   Stop  :  docker compose -f docker-compose.mydb.yml stop      (data kept)
+#   Reset :  docker compose -f docker-compose.mydb.yml down -v   (deletes ONLY this DB's data;
+#            needed after changing MYDB_USER / MYDB_PASSWORD / MYDB_NAME)
+name: resume_screener_mydb
+services:
+  mydb_mysql:
+    image: mysql:8.0
+    container_name: resume_screener_mydb_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYDB_ROOT_PASSWORD:-your_root_password}
+      MYSQL_DATABASE: ${MYDB_NAME:-resume_screener_mine}
+      MYSQL_USER: ${MYDB_USER:-your_user}
+      MYSQL_PASSWORD: ${MYDB_PASSWORD:-your_password}
+    ports:
+      - "${MYDB_PORT:-3317}:3306"
+    volumes:
+      - resume_screener_mydb_data:/var/lib/mysql
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+volumes:
+  resume_screener_mydb_data:
+    name: resume_screener_mydb_data

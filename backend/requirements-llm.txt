@@ -1,0 +1,9 @@
+# Optional: in-process local LLM polish/chat (no Ollama server needed).
+#   pip install -r requirements-llm.txt
+#   python scripts/download_model.py
+# Prebuilt CPU wheel from the llama-cpp-python index: no C++ compiler required.
+# 0.3.19 is pinned on purpose: the 0.3.38 prebuilt wheel crashes at model load (illegal instruction)
+# on Intel CPUs without AVX-512 (e.g. i5-10500H); 0.3.19 is an AVX2 build and works.
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+--only-binary=llama-cpp-python
+llama-cpp-python==0.3.19

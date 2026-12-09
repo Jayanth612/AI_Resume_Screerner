@@ -165,11 +165,15 @@ class AppConfig:
     ocr_psm_default: int = _env_int("OCR_PSM_DEFAULT", 3)
     ocr_psm_sparse: int = _env_int("OCR_PSM_SPARSE", 6)
     ocr_low_confidence_threshold: float = _env_float("OCR_LOW_CONFIDENCE_THRESHOLD", 60.0)
+    # Speed knobs (output-neutral): pages of one scanned PDF OCR'd concurrently; Tesseract OpenMP threads per call
+    ocr_page_workers: int = _env_int("OCR_PAGE_WORKERS", 2)      # 1 = original sequential behaviour
+    ocr_omp_threads: int = _env_int("OCR_OMP_THREADS", 1)        # 0 = leave Tesseract threading untouched
 
     # NLP & Local Models
     spacy_model: str = os.getenv("SPACY_MODEL", "en_core_web_sm")
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
-    embedding_batch_size: int = _env_int("EMBEDDING_BATCH_SIZE", 64)
+    # 16 measured ~20% faster than 64 on CPU (less padding); embeddings differ only at ~1e-7.
+    embedding_batch_size: int = _env_int("EMBEDDING_BATCH_SIZE", 16)
     semantic_max_chars: int = _env_int("SEMANTIC_MAX_CHARS", 900)
     embed_chunks_mode: str = os.getenv("EMBED_CHUNKS_MODE", "background")  # sync | background | off
     enable_language_tool: bool = os.getenv("ENABLE_LANGUAGE_TOOL", "false").lower() == "true"
@@ -180,6 +184,41 @@ class AppConfig:
     ollama_timeout_seconds: int = _env_int("OLLAMA_TIMEOUT_SECONDS", 15)
     ollama_probe_timeout_seconds: float = _env_float("OLLAMA_PROBE_TIMEOUT_SECONDS", 0.35)
     ollama_temperature: float = _env_float("OLLAMA_TEMPERATURE", 0.0)
+
+    # Explanations: local evidence explainer always runs; Ollama only polishes the summary.
+    #   none          -> local evidence explainer only (fast, default)
+    #   hybrid_top_n  -> + Ollama-polished summary for the job's top N ranked candidates
+    #   hybrid_all    -> + Ollama-polished summary for every candidate
+    #   legacy_all    -> original behaviour: full Ollama explanation per resume, inline
+    llm_mode: str = os.getenv("LLM_MODE", "none")
+    llm_mode_for_use_llm: str = os.getenv("LLM_MODE_FOR_USE_LLM", "hybrid_top_n")  # what use_llm=true maps to
+    llm_top_n: int = _env_int("LLM_TOP_N", 20)
+    ollama_hybrid_timeout_seconds: float = _env_float("OLLAMA_HYBRID_TIMEOUT_SECONDS", 10.0)
+    ollama_concurrency: int = _env_int("OLLAMA_CONCURRENCY", 2)
+    # Number of upload batches (/analyze calls) processed concurrently; they share the ingest process pool.
+    batch_concurrency: int = _env_int("BATCH_CONCURRENCY", 2)
+    ollama_hybrid_temperature: float = _env_float("OLLAMA_HYBRID_TEMPERATURE", 0.2)
+    ollama_num_predict: int = _env_int("OLLAMA_NUM_PREDICT", 256)
+    ollama_num_ctx: int = _env_int("OLLAMA_NUM_CTX", 3072)
+    ollama_keep_alive: str = os.getenv("OLLAMA_KEEP_ALIVE", "15m")
+
+    # In-process local LLM (llama-cpp-python + a small GGUF). No server needed.
+    #   LLM_PROVIDER = auto (default) | llamacpp | ollama | none
+    #   auto: llamacpp if the GGUF file exists and llama_cpp imports, else ollama if reachable, else none.
+    llm_provider: str = os.getenv("LLM_PROVIDER", "auto")
+    llm_model_path: str = os.getenv("LLM_MODEL_PATH", "models/qwen2.5-1.5b-instruct-q4_k_m.gguf")
+    llm_ctx: int = _env_int("LLM_CTX", 3072)
+    llm_threads: int = _env_int("LLM_THREADS", 0)  # 0 = physical cores
+    llm_max_tokens: int = _env_int("LLM_MAX_TOKENS", 200)
+    llm_timeout_seconds: float = _env_float("LLM_TIMEOUT_SECONDS", 90.0)  # per generation (llamacpp); on timeout the local text is kept
+    llm_temperature: float = _env_float("LLM_TEMPERATURE", 0.2)
+    llm_chat_max_tokens: int = _env_int("LLM_CHAT_MAX_TOKENS", 300)
+    llm_chat_timeout_seconds: float = _env_float("LLM_CHAT_TIMEOUT_SECONDS", 60.0)
+    # Evidence explainer: semantic (embedding) matching of JD requirement sentences to resume lines
+    explainer_semantic: bool = _env_bool("EXPLAINER_SEMANTIC", True)
+    explainer_max_units: int = _env_int("EXPLAINER_MAX_UNITS", 8)
+    explainer_met_threshold: float = _env_float("EXPLAINER_MET_THRESHOLD", 0.55)
+    explainer_partial_threshold: float = _env_float("EXPLAINER_PARTIAL_THRESHOLD", 0.40)
 
     # Scoring & Decision Thresholds
     scoring_weights: ScoringWeights = field(default_factory=ScoringWeights)
@@ -209,6 +248,11 @@ class AppConfig:
     )
     use_multiprocess_ingestion: bool = _env_bool(
         "USE_MULTIPROCESS_INGESTION", bool(SYSTEM_SPECS["prefer_multiprocess"])
+    )
+    # Persistent process pool for CPU-heavy ingestion + parsing (sidesteps the GIL).
+    # 0 = old behaviour (threads, or a per-chunk process pool if USE_MULTIPROCESS_INGESTION=true).
+    ingest_process_workers: int = _env_int(
+        "INGEST_PROCESS_WORKERS", max(1, min(int(SYSTEM_SPECS["physical_cpus"]) - 1, 4))
     )
     chunk_word_size: int = _env_int("CHUNK_WORD_SIZE", 120)
     chunk_word_overlap: int = _env_int("CHUNK_WORD_OVERLAP", 25)

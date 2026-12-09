@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from app.chat.service import ask_resume_chatbot
 from app.config import settings
+from app.reasoning.llm_provider import active_model_name, is_llm_available, provider_status, resolve_provider
 from app.ingestion.pipeline import ingest_file
 from app.ingestion.schemas import IngestedDocument
 from app.prep.analyzer import analyze_resume_for_prep
@@ -39,8 +40,19 @@ def get_public_config():
         "review_threshold": settings.review_threshold,
         "near_tie_delta": settings.near_tie_delta,
         "ollama_model": settings.ollama_model,
+        "llm": provider_status(),
+        "llm_provider": resolve_provider(),
+        "llm_model": active_model_name(),
+        "llm_available": is_llm_available(),
         "embedding_model": settings.embedding_model,
         "allowed_extensions": sorted(settings.allowed_extensions),
+        "llm_mode": settings.llm_mode,
+        "llm_mode_for_use_llm": settings.llm_mode_for_use_llm,
+        "llm_top_n": settings.llm_top_n,
+        "llm_modes": ["none", "hybrid_top_n", "hybrid_all", "legacy_all"],
+        "ingest_process_workers": settings.ingest_process_workers,
+        "batch_chunk_size": settings.batch_chunk_size,
+        "max_file_bytes": settings.max_file_bytes,
     }
 
 
@@ -76,7 +88,85 @@ def get_batch_progress(batch_id: str):
     info = store.get_batch_status(batch_id)
     if not info:
         raise HTTPException(status_code=404, detail="Batch not found")
-    return info
+    return _with_live_progress(info)
+
+
+def _with_live_progress(info: dict) -> dict:
+    """Add live fields (stage, current_file, files_per_sec, eta_seconds, ingested_count, llm_polish)."""
+    from app.workers import progress
+
+    live = progress.get(info["batch_id"]) or {}
+    out = dict(info)
+    out["stage"] = live.get("stage") or str(info.get("status", "")).lower()
+    for k in ("current_file", "files_per_sec", "eta_seconds", "ingested_count", "elapsed_seconds", "llm_polish"):
+        out[k] = live.get(k)
+    out["done_count"] = (info.get("processed_count") or 0) + (info.get("skipped_count") or 0) + (info.get("failed_count") or 0)
+    return out
+
+
+@router.get("/jobs/{job_id}/progress")
+def get_job_progress(job_id: str):
+    """Aggregate progress over every batch of a job (e.g. 20 x 50-file uploads = 1000 resumes)."""
+    store = get_store()
+    batches = [_with_live_progress(b) for b in store.list_batches_for_job(job_id)]
+    if not batches:
+        raise HTTPException(status_code=404, detail="No batches for this job")
+    total = sum(b["total_files"] or 0 for b in batches)
+    processed = sum(b["processed_count"] or 0 for b in batches)
+    skipped = sum(b["skipped_count"] or 0 for b in batches)
+    failed = sum(b["failed_count"] or 0 for b in batches)
+    running = [b for b in batches if b["status"] not in ("COMPLETED", "FAILED")]
+    fps = sum((b.get("files_per_sec") or 0.0) for b in running)
+    remaining = max(0, total - processed - skipped - failed)
+    status = "RUNNING" if running else ("FAILED" if any(b["status"] == "FAILED" for b in batches) else "COMPLETED")
+    return {
+        "job_id": job_id,
+        "status": status,
+        "total_files": total,
+        "processed_count": processed,
+        "skipped_count": skipped,
+        "failed_count": failed,
+        "done_count": processed + skipped + failed,
+        "files_per_sec": round(fps, 2),
+        "eta_seconds": (round(remaining / fps, 1) if fps > 0 else None) if running else 0.0,
+        "batches": batches,
+    }
+
+
+@router.post("/resumes/{resume_id}/explain/polish")
+def polish_resume_explanation(resume_id: str, job_id: Optional[str] = Query(None), force: bool = Query(False)):
+    """On-demand hybrid polish of one candidate's summary via the local LLM (llama.cpp in-process, or Ollama).
+    The local evidence summary is kept as the fallback."""
+    from app.workers.batch_runner import polish_explanations
+
+    store = get_store()
+    with store.connect() as conn:
+        if job_id:
+            row = conn.execute("SELECT job_id FROM scores WHERE resume_id = ? AND job_id = ?", (resume_id, job_id)).fetchone()
+        else:
+            row = conn.execute("SELECT job_id FROM scores WHERE resume_id = ? LIMIT 1", (resume_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scored resume not found")
+    jid = row["job_id"]
+    with store.connect() as conn:
+        jrow = conn.execute("SELECT title FROM jobs WHERE job_id = ?", (jid,)).fetchone()
+    role = (jrow["title"] if jrow else None) or "the role"
+    provider = resolve_provider(force_refresh=True)
+    available = provider != "none"
+    stats = polish_explanations(store, jid, role, [resume_id], force=force) if available else {"polished": 0}
+    expl = store.get_explanation_rows(jid, [resume_id]).get(resume_id, {}).get("explanation", {})
+    return {
+        "resume_id": resume_id,
+        "job_id": jid,
+        "llm_available": available,
+        "provider": provider,
+        "model": active_model_name(),
+        "ollama_available": available,  # legacy key (older UI builds)
+        "polished": bool(stats.get("polished")),
+        "explanation_source": expl.get("explanation_source") or "local",
+        "summary": expl.get("summary", ""),
+        "local_summary": expl.get("local_summary") or expl.get("summary", ""),
+    }
 
 
 @router.get("/export/json")

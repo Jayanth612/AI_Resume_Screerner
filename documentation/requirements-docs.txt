@@ -1,0 +1,3 @@
+# Only needed for the IEEE paper generator: documentation/scripts/generate_ieee_docx.py
+# (python-docx is also installed by backend/requirements.txt for DOCX resume reading.)
+python-docx

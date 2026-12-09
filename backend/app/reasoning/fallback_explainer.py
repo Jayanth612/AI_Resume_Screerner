@@ -21,12 +21,19 @@ class GapItem(BaseModel):
 
 
 class StructuredExplanation(BaseModel):
-    source: str  # "ollama" | "deterministic_fallback"
+    source: str  # "ollama" | "deterministic_fallback" | "local_evidence" | "hybrid_ollama"
     summary: str
     strengths: List[EvidenceClaim] = Field(default_factory=list)
     gaps: List[GapItem] = Field(default_factory=list)
     differentiating_note: str = ""
     bullet_reasons: List[str] = Field(default_factory=list)
+    # --- Added by the local evidence explainer (all optional; older rows simply lack them) ---
+    explanation_source: str = ""          # "local" | "hybrid" | "ollama" (legacy) | "" (old rows)
+    local_summary: str = ""               # the local summary (kept when Ollama polishes `summary`)
+    requirements_match: List[Dict[str, Any]] = Field(default_factory=list)
+    match_summary: Dict[str, Any] = Field(default_factory=dict)
+    facts: Dict[str, Any] = Field(default_factory=dict)
+    risk_flags: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 def build_evidence_payload(

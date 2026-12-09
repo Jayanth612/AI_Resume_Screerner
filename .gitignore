@@ -47,3 +47,10 @@ logs/
 # OS
 Thumbs.db
 .DS_Store
+
+# Dataset
+Dataset/
+
+# Local LLM model files (downloaded with backend/scripts/download_model.py)
+backend/models/*.gguf
+backend/models/*.part
